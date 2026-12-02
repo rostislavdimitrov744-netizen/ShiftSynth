@@ -247,114 +247,118 @@ When a gig payment is initiated and processed via **Stripe**, the **Model** veri
 
 ## 4. Relational Database Model & Entity-Relationship (ER) Diagram
 
-As part of the **Model (`M`)** layer, PostgreSQL stores ten core relational tables managed via Prisma Migrate:
+As part of the **Model (`M`)** layer, PostgreSQL stores ten core relational tables and ten domain enums managed via Prisma Migrate:
 
-1. `users`: Registered freelancers and site administrators (`site_role`: `USER` or `ADMIN`, plus `is_email_verified`).
-2. `auth_tokens`: Stores hashed tokens for **Email Confirmation** (`VERIFY_EMAIL`), **Forgot Password** (`RESET_PASSWORD`), and **Session Refresh** (`REFRESH_TOKEN`).
-3. `client_contacts`: Powers the **Contacts Page**, storing each freelancer's client directory (name, email, phone, company, notes).
+1. `users`: Registered freelancers, service buyers, and site administrators (`site_role`: `USER` or `ADMIN`, `user_preference`: `SELL_SERVICES`, `BUY_SERVICES`, or `BOTH`, optional unique `phone_number`, plus `is_email_verified` and `is_phone_verified`).
+2. `auth_tokens`: Stores hashed tokens for **Email Confirmation** (`VERIFY_EMAIL`), **Phone Verification** (`VERIFY_PHONE`), **Forgot Password** (`RESET_PASSWORD`), and **Session Refresh** (`REFRESH_TOKEN`).
+3. `client_contacts`: Powers the **Contacts Page**, storing each freelancer's client directory (name, email, phone, company, notes) with an optional `linked_user_id` connecting registered buyer accounts (`users`).
 4. `contact_messages`: Logs communication messages and emails sent between the freelancer and their clients on the Contacts page.
-5. `gigs`: Stores gig details, compensation, start/deadline timestamps, status, and links to the freelancer (`users`) and client (`client_contacts`).
+5. `gigs`: Stores gig details, compensation, start/deadline timestamps, status (`PENDING`, `ACCEPTED`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`), and links to the freelancer (`users`) and client (`client_contacts`).
 6. `calendar_events`: Powers the **Unified Deadline Calendar**—stores auto-generated gig schedule/deadline blocks across all accepted gigs (`GIG_BOOKING`) and manual busy blocks (`PERSONAL_BLOCK`).
 7. `kanban_boards`: Enforces a strict **1-to-1 (`1 : 1`) relationship with `gigs`** (`UNIQUE(gig_id)`), ensuring every gig has its own separate Kanban board.
-8. `kanban_tasks`: Stores individual task cards (`TODO`, `IN_PROGRESS`, `REVIEW`, `DONE`) belonging to a specific gig's Kanban board.
-9. `transactions`: Powers the **Stripe Payment System**, storing verified Stripe payment identifiers (`stripe_payment_id`) and banking transaction metadata (`PAYMENT` and future planned `REFUND`).
+8. `kanban_tasks`: Stores individual task cards (`TODO`, `IN_PROGRESS`, `REVIEW`, `DONE`) with `priority` (`LOW`, `MEDIUM`, `HIGH`) belonging to a specific gig's Kanban board.
+9. `transactions`: Powers the **Stripe Payment System**, storing verified Stripe payment identifiers (`stripe_payment_id`) and banking transaction metadata (`PAYMENT` and future planned `REFUND`, with status `PENDING`, `COMPLETED`, `FAILED`, `REFUNDED`).
 10. `email_invoices`: Powers the **Email Invoicing System**, storing the generated invoice number, banking/Stripe receipt snapshot (`JSONB`), recipient client email, and email delivery status (`PENDING`, `SENT`, `FAILED`).
 
 ### 4.1 Visual Entity-Relationship (ER) Diagram
 
 ```text
-+-----------------------------------+          +-----------------------------------+
-|               users               |          |            auth_tokens            |
-+-----------------------------------+          +-----------------------------------+
-| PK  id                (UUID)      | 1      N | PK  id                (UUID)      |
-|     email             (VARCHAR,UQ)|--------->| FK  user_id           (UUID)      |
-|     username          (VARCHAR,UQ)|          |     token_hash        (VARCHAR)   |
-|     full_name         (VARCHAR)   |          |     token_type        (VERIFY_MAIL|
-|     password_hash     (VARCHAR)   |          |                        RESET_PWD | |
-|     is_email_verified (BOOLEAN)   |          |                        REFRESH)   |
-|     site_role         (USER|ADMIN)|          |     expires_at        (TIMESTAMP) |
-|     created_at        (TIMESTAMP) |          |     used_at           (TIMESTAMP) |
-+---+---------+---------+---------+----------+ +-----------------------------------+
-    | 1       | 1       | 1
-    |         |         +-----------------------------------------+
-    |         |                                                   | 1
-    |         | 1                                                 v N
-    |         |                                +-----------------------------------+
-    |         |                                |          client_contacts          |
-    |         |                                |     (Freelancer's Client Hub)     |
-    |         |                                +-----------------------------------+
-    |         |                                | PK  id                (UUID)      |
-    |         |                                | FK  freelancer_id     (UUID)      |
-    |         |                                |     client_name       (VARCHAR)   |
-    |         |                                |     client_email      (VARCHAR)   |
-    |         |                                |     client_phone      (VARCHAR)   |
-    |         |                                |     company_name      (VARCHAR)   |
-    |         |                                |     notes             (TEXT)      |
-    |         |                                +-----+-----------------------+-----+
-    |         |                                      | 1                     | 1
-    |         |                                      |                       |
-    |         | 1 (Freelancer)                       | 1 (Client)            |
-    |         +--------------------+                 |                       |
-    |                              |                 |                       |
-    | 1                            v N               v N                     v N
-+---+-------------------+      +-----------------------------------+   +-----------------------------------+
-|    calendar_events    |      |               gigs                |   |         contact_messages          |
-|  (Unified Calendar)   |      +-----------------------------------+   |   (Client Communication Log)      |
-+-----------------------+      | PK  id                (UUID)      |   +-----------------------------------+
-| PK  id        (UUID)  |      | FK  freelancer_id     (UUID)      |   | PK  id                (UUID)      |
-| FK  user_id   (UUID)  |      | FK  client_contact_id (UUID)      |   | FK  contact_id        (UUID)      |
-| FK  gig_id    (UUID)  |<-----|     title             (VARCHAR)   |   | FK  gig_id            (UUID, NULL)|
-|     title     (VARCHAR| 0..N |     description       (TEXT)      |   |     subject           (VARCHAR)   |
-|     start_time(TIME)  |      |     compensation      (DECIMAL)   |   |     message_body      (TEXT)      |
-|     end_time  (TIME)  |      |     start_time        (TIMESTAMP) |   |     sent_via_email    (BOOLEAN)   |
-|     event_type(ENUM)  |      |     deadline_end_time (TIMESTAMP) |   |     created_at        (TIMESTAMP) |
-+-----------------------+      |     status            (ENUM)      |   +-----------------------------------+
-                               +-----+-----------------------+-----+
++---------------------------------------+          +---------------------------------------+
+|                 users                 |          |              auth_tokens              |
++---------------------------------------+          +---------------------------------------+
+| PK  id                (UUID)          | 1      N | PK  id                (UUID)          |
+|     email             (VARCHAR, UQ)   |--------->| FK  user_id           (UUID)          |
+|     phone_number      (VARCHAR,UQ,NUL)|          |     token_hash        (VARCHAR, UQ)   |
+|     username          (VARCHAR, UQ)   |          |     token_type        (VERIFY_EMAIL | |
+|     full_name         (VARCHAR)       |          |                        VERIFY_PHONE | |
+|     password_hash     (VARCHAR)       |          |                        RESET_PWD    | |
+|     is_phone_verified (BOOLEAN)       |          |                        REFRESH_TOKEN) |
+|     is_email_verified (BOOLEAN)       |          |     expires_at        (TIMESTAMP)     |
+|     user_preference   (SELL|BUY|BOTH) |          |     used_at           (TIMESTAMP,NULL)|
+|     site_role         (USER | ADMIN)  |          +---------------------------------------+
+|     created_at        (TIMESTAMP)     |
++---+-----------+-----------+-----------+
+    | 1         | 1         | 1 (Freelancer: freelancer_id)
+    |           |           | 0..1 (Registered Buyer: linked_user_id)
+    |           |           +-------------------------------------+
+    |           |                                                 |
+    |           | 1                                               v N
+    |           |                              +---------------------------------------+
+    |           |                              |            client_contacts            |
+    |           |                              |       (Freelancer's Client Hub)       |
+    |           |                              +---------------------------------------+
+    |           |                              | PK  id                (UUID)          |
+    |           |                              | FK  freelancer_id     (UUID)          |
+    |           |                              | FK  linked_user_id    (UUID, NULL)    |
+    |           |                              |     client_name       (VARCHAR)       |
+    |           |                              |     client_email      (VARCHAR)       |
+    |           |                              |     client_phone      (VARCHAR, NULL) |
+    |           |                              |     company_name      (VARCHAR, NULL) |
+    |           |                              |     notes             (TEXT, NULL)    |
+    |           |                              +------+-------------------------+------+
+    |           |                                     | 1                       | 1
+    |           | 1 (Freelancer)                      | 1 (Client)              |
+    |           +--------------------+                |                         |
+    |                                |                |                         |
+    | 1                              v N              v N                       v N
++---+-----------------------+  +-----------------------------------+   +-----------------------------------+
+|      calendar_events      |  |               gigs                |   |         contact_messages          |
+|    (Unified Calendar)     |  +-----------------------------------+   |    (Client Communication Log)     |
++---------------------------+  | PK  id                (UUID)      |   +-----------------------------------+
+| PK  id         (UUID)     |  | FK  freelancer_id     (UUID)      |   | PK  id                (UUID)      |
+| FK  user_id    (UUID)     |  | FK  client_contact_id (UUID)      |   | FK  contact_id        (UUID)      |
+| FK  gig_id     (UUID,NULL)|<-|     title             (VARCHAR)   |   | FK  gig_id            (UUID, NULL)|
+|     title      (VARCHAR)  |  |     description       (TEXT, NULL)|   |     subject           (VARCHAR)   |
+|     start_time (TIMESTAMP)|  |     compensation      (DECIMAL)   |   |     message_body      (TEXT)      |
+|     end_time   (TIMESTAMP)|  |     start_time        (TIMESTAMP) |   |     sent_via_email    (BOOLEAN)   |
+|     event_type (GIG_BOOK| |  |     deadline_end_time (TIMESTAMP) |   |     created_at        (TIMESTAMP) |
+|                 PERSONAL) |  |     status            (GigStatus) |   +-----------------------------------+
++---------------------------+  +-----+-----------------------+-----+
                                      | 1                     | 1
                                      | (1:1 Per-Gig Board)   | (1:N Gig Transactions)
                                      v 1                     v N
-+------------------------------------+--+      +-----------------------------------+
-|             kanban_boards             |      |           transactions            |
-|      (1 Separate Board Per Gig)       |      |  (Stripe & Banking Payment Data)  |
-+---------------------------------------+      +-----------------------------------+
-| PK  id                    (UUID)      |      | PK  id                 (UUID)     |
-| FK  gig_id                (UUID, UQ)  |      | FK  gig_id             (UUID)     |
-|     board_title           (VARCHAR)   |      | FK  freelancer_id      (UUID)     |
-|     created_at            (TIMESTAMP) |      | FK  client_contact_id  (UUID)     |
-+-------------------+-------------------+      |     stripe_payment_id  (VARCHAR,UQ)
-                    | 1                        |     transaction_type   (PAYMENT | |
-                    |                          |                         *REFUND*) |
-                    v N                        |     amount             (DECIMAL)  |
-+---------------------------------------+      |     currency           (VARCHAR)  |
-|             kanban_tasks              |      |     bank_ref_code      (VARCHAR,UQ)
-|     (Task Division For That Gig)      |      |     card_or_acct_last4 (VARCHAR)  |
-+---------------------------------------+      |     status             (ENUM)     |
-| PK  id                    (UUID)      |      |     processed_at       (TIMESTAMP)|
-| FK  board_id              (UUID)      |      +-----------------+-----------------+
-|     title                 (VARCHAR)   |                        | 1
-|     description           (TEXT)      |                        | (1:1 Email Receipt)
-|     column_status         (TODO |     |                        v 1
-|                            IN_PROG |  |      +-----------------------------------+
-|                            REVIEW |   |      |          email_invoices           |
-|                            DONE)      |      | (Automated Client Email Receipts) |
-|     priority              (LOW|MED|HI)|      +-----------------------------------+
-|     position_order        (INT)       |      | PK  id                (UUID)      |
-|     due_date              (TIMESTAMP) |      | FK  transaction_id    (UUID, UQ)  |
-+---------------------------------------+      | FK  client_contact_id (UUID)      |
-                                               |     invoice_number    (VARCHAR,UQ)|
-                                               |     recipient_email   (VARCHAR)   |
-                                               |     receipt_snapshot  (JSONB)     |
-                                               |     delivery_status   (SENT|FAIL) |
-                                               |     sent_at           (TIMESTAMP) |
-                                               +-----------------------------------+
++------------------------------------+--+      +---------------------------------------+
+|             kanban_boards             |      |             transactions              |
+|      (1 Separate Board Per Gig)       |      |    (Stripe & Banking Payment Data)    |
++---------------------------------------+      +---------------------------------------+
+| PK  id                    (UUID)      |      | PK  id                 (UUID)         |
+| FK  gig_id                (UUID, UQ)  |      | FK  gig_id             (UUID)         |
+|     board_title           (VARCHAR)   |      | FK  freelancer_id      (UUID)         |
+|     created_at            (TIMESTAMP) |      | FK  client_contact_id  (UUID)         |
++-------------------+-------------------+      |     stripe_payment_id  (VARCHAR, UQ)  |
+                    | 1                        |     transaction_type   (PAYMENT |     |
+                    |                          |                         *REFUND*)     |
+                    v N                        |     amount             (DECIMAL)      |
++---------------------------------------+      |     currency           (VARCHAR(3))   |
+|             kanban_tasks              |      |     bank_ref_code      (VARCHAR,UQ,N) |
+|     (Task Division For That Gig)      |      |     card_or_acct_last4 (VARCHAR, NULL)|
++---------------------------------------+      |     status             (TxStatus)     |
+| PK  id                    (UUID)      |      |     processed_at       (TIMESTAMP,NUL)|
+| FK  board_id              (UUID)      |      +-------------------+-------------------+
+|     title                 (VARCHAR)   |                          | 1
+|     description           (TEXT, NULL)|                          | (1:1 Email Receipt)
+|     column_status         (TODO |     |                          v 1
+|                            IN_PROG |  |      +---------------------------------------+
+|                            REVIEW |   |      |            email_invoices             |
+|                            DONE)      |      |   (Automated Client Email Receipts)   |
+|     priority              (LOW|MED|HI)|      +---------------------------------------+
+|     position_order        (INT)       |      | PK  id                (UUID)          |
+|     due_date              (TIMESTAMP) |      | FK  transaction_id    (UUID, UQ)      |
++---------------------------------------+      | FK  client_contact_id (UUID)          |
+                                               |     invoice_number    (VARCHAR, UQ)   |
+                                               |     recipient_email   (VARCHAR)       |
+                                               |     receipt_snapshot  (JSONB)         |
+                                               |     delivery_status   (PEND|SENT|FAIL)|
+                                               |     sent_at           (TIMESTAMP,NULL)|
+                                               +---------------------------------------+
 ```
 
 ### 4.2 Relational Cardinality & Constraint Summary
 
 | Parent Entity (`1`) | Child Entity (`N` / `1`) | Relationship Type | Key Rule & Behavior |
 | :--- | :--- | :--- | :--- |
-| `users` | `auth_tokens` | One-to-Many (`1 : N`) | Manages expiring tokens for email confirmation, forgot-password resets, and refresh sessions. |
-| `users` | `client_contacts` | One-to-Many (`1 : N`) | Each freelancer maintains their own private directory of clients on the Contacts page. |
+| `users` | `auth_tokens` | One-to-Many (`1 : N`) | Manages expiring tokens for email confirmation (`VERIFY_EMAIL`), phone verification (`VERIFY_PHONE`), forgot-password resets (`RESET_PASSWORD`), and refresh sessions (`REFRESH_TOKEN`). |
+| `users` | `client_contacts` | One-to-Many (`1 : N`) & Optional (`0..1 : N`) | Each freelancer maintains their own private client directory (`freelancer_id`). Registered `BUY_SERVICES`/`BOTH` users can also be optionally linked via `linked_user_id` (`ON DELETE SET NULL`). |
 | `client_contacts` | `contact_messages` | One-to-Many (`1 : N`) | Tracks all communication messages and outbound emails between the freelancer and a client. |
 | `users` & `client_contacts` | `gigs` | One-to-Many (`1 : N`) | Links each gig to the freelancer (`freelancer_id`) and the client (`client_contact_id`). |
 | `users` & `gigs` | `calendar_events` | One-to-Many (`1 : N`) | **Unified Deadline Calendar**: all accepted gigs populate into one unified calendar per user, indexed on `(user_id, start_time, end_time)` for conflict detection. |
