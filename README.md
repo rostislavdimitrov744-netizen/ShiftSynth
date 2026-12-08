@@ -26,9 +26,27 @@ Implemented all **10 relational models** and **10 domain enums** in `Backend/pri
   - Added **`UserPreference` enum** (`SELL_SERVICES`, `BUY_SERVICES`, `BOTH`) on `User` (`userPreference`) to differentiate freelancers from casual/corporate service buyers at signup.
   - Added optional **`linkedUserId`** (`@map("linked_user_id") @db.Uuid`, `onDelete: SetNull`, indexed) on `ClientContact` with named relations (`"FreelancerContacts"` / `"ClientAccount"`) so registered buyers can be linked directly to their client contact records, gigs, transactions, and invoices while still supporting off-platform clients.
 
+### Data Access Object (DAO) Layer & Integration Tests (`Backend/src/daos/`)
+Implemented the complete Model **DAO layer** in CommonJS with Prisma 7 interactive transaction (`tx`) propagation and explicit PK/FK relation connectors (`connect` / `disconnect` / `include`):
+- **Shared Base & Barrel Export**:
+  - `Backend/src/daos/base.dao.js` (`BaseDAO`): Reusable PK CRUD operations (`findById`, `findMany`, `findFirst`, `create`, `updateById`, `deleteById`, `count`, `existsById`), transaction-aware `delegate(tx)`, and FK relation connector helpers (`connectById`, `connectOptionalById`, `disconnectRelation`, `connectOnCreateIfPresent`).
+  - `Backend/src/daos/index.js`: Exports all 9 instantiated DAO singletons, DAO classes, and `runInTransaction(callback, options)` for atomic multi-table workflows without leaking Prisma queries into services.
+- **9 Domain DAOs Covering All 10 Tables**:
+  - `user.dao.js` (`UserDAO` — `users`): Unique lookups (`email`, `username`, `phoneNumber`, `email || username`), verification/password/role updates, and parent-to-child relation loading (`findByIdWithRelations`).
+  - `auth-token.dao.js` (`AuthTokenDAO` — `auth_tokens`): `userId` FK creation, active/valid token hash lookup, mark-as-used, revocation by user/type, and expired token cleanup.
+  - `client-contact.dao.js` (`ClientContactDAO` — `client_contacts`): `freelancerId` ownership queries, case-insensitive client search, and explicit `linkToUser` / `unlinkUser` connectors for `linkedUserId`.
+  - `contact-message.dao.js` (`ContactMessageDAO` — `contact_messages`): `contactId` creation, explicit `connectToGig` / `disconnectFromGig` connectors for optional `gigId`, and email dispatch status updates.
+  - `gig.dao.js` (`GigDAO` — `gigs`): Dual FK creation (`freelancerId` + `clientContactId`), `reassignClientContact`, ownership lookups, status transitions, and full workspace loader (`findByIdWithWorkspace`).
+  - `calendar-event.dao.js` (`CalendarEventDAO` — `calendar_events`): Unified Deadline Calendar range queries (`findByUserIdInRange`), schedule conflict detection (`findOverlappingEvents`), and `gigId` connect/disconnect helpers.
+  - `kanban.dao.js` (`KanbanDAO` — `kanban_boards` & `kanban_tasks`): Unified DAO for 1:1 per-gig Kanban boards (`createBoardForGig`, `findBoardByGigId`, `boardExistsForGig`) and tasks (`createTaskForBoard`, `findTasksByBoardAndColumn`, `getNextPositionOrder`, `moveTask`, `moveTaskToBoard`, atomic `reorderColumnTasks`).
+  - `transaction.dao.js` (`TransactionDAO` — `transactions`): Triple FK creation (`gigId`, `freelancerId`, `clientContactId`), Stripe/bank unique lookups (`findByStripePaymentId`, `findByBankRefCode`), and status/settlement updates.
+  - `email-invoice.dao.js` (`EmailInvoiceDAO` — `email_invoices`): 1:1 `transactionId` + `clientContactId` creation, unique `invoiceNumber` lookup, and email `deliveryStatus` updates.
+- **Live PostgreSQL Integration Verification (`Backend/tests/daos.integration.test.js`)**:
+  - Verified all 9 DAOs / 10 tables against `ShiftSynthDB` using Node's built-in test runner (`5/5` passing), including atomic Gig Acceptance (`Gig` + `CalendarEvent` + `KanbanBoard`), conflict detection, task reordering, atomic Stripe Payment + Email Invoice creation, and full reverse-FK teardown.
+
 ---
 
-## Backend Prisma Commands
+## Backend Prisma & Test Commands
 
 Run from `Backend/`:
 
@@ -43,4 +61,7 @@ npx prisma generate
 
 # Check migration status
 npx prisma migrate status
+
+# Run DAO PostgreSQL integration tests
+node --test tests/daos.integration.test.js
 ```
