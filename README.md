@@ -44,6 +44,22 @@ Implemented the complete Model **DAO layer** in CommonJS with Prisma 7 interacti
 - **Live PostgreSQL Integration Verification (`Backend/tests/daos.integration.test.js`)**:
   - Verified all 9 DAOs / 10 tables against `ShiftSynthDB` using Node's built-in test runner (`5/5` passing), including atomic Gig Acceptance (`Gig` + `CalendarEvent` + `KanbanBoard`), conflict detection, task reordering, atomic Stripe Payment + Email Invoice creation, and full reverse-FK teardown.
 
+### Auth DTO Layer & Validation Middleware (`Backend/src/dtos/` & `Backend/src/middlewares/`)
+Replaced the initial `inbound.dto.js` prototype with a convention-compliant **Zod v4** (`zod@^4.6.7`) validation and serialization boundary:
+- **Validation Engine**: Installed `zod` (`^4.6.7`) in `Backend/package.json` for declarative schema validation, input normalization, and automatic mass-assignment stripping.
+- **Generic Validation Middleware (`Backend/src/middlewares/validate-dto.middleware.js`)**:
+  - `validateDto(schema, source = 'body')` supports `body`, `params`, and Express 5's read-only `req.query` getter.
+  - Replaces `req[source]` with the whitelisted, normalized payload, stores it in `req.validated[source]`, returns structured `400` `{ message, errors }` responses on failure, and forwards unexpected exceptions via `next(error)`.
+- **Inbound Auth Request DTOs (`Backend/src/dtos/request/auth.request.dto.js`)**:
+  - Pure Zod schemas aligned with `User` and `AuthToken` in `Backend/prisma/schema.prisma`: `registerRequestSchema`, `loginRequestSchema`, `verifyEmailRequestSchema`, `verifyPhoneRequestSchema`, `forgotPasswordRequestSchema`, `resetPasswordRequestSchema`, `changePasswordRequestSchema`, and `refreshTokenRequestSchema`.
+  - Normalizes emails (trimmed + lowercased) and empty phone strings (`""` → `null`), enforces Prisma `VarChar` bounds and `UserPreference` enum (`SELL_SERVICES`, `BUY_SERVICES`, `BOTH`), enforces password complexity (8–72 chars, broad special-character support), and strips privileged keys (`siteRole`, `isEmailVerified`, `isPhoneVerified`, `passwordHash`, `id`).
+- **Outbound User Response DTOs (`Backend/src/dtos/response/user.response.dto.js`)**:
+  - Pure serializers (`toUserResponseDTO`, `toUserResponseListDTO`, `toAuthResponseDTO`) that explicitly project safe View fields and strip `passwordHash` and internal properties.
+- **Barrel Export (`Backend/src/dtos/index.js`)**:
+  - Re-exports Auth request & User response DTOs with slots prepared for upcoming domain DTOs (`contact`, `gig`, `calendar`, `kanban`, `payment`, `invoice`).
+- **Unit Test Verification (`Backend/tests/dtos.unit.test.js`)**:
+  - Verified `12/12` passing across 3 suites using Node's built-in test runner (normalization, mass-assignment stripping, schema bounds, Express 5 `req.query` handling, and `passwordHash` exclusion).
+
 ---
 
 ## Backend Prisma & Test Commands
@@ -64,4 +80,10 @@ npx prisma migrate status
 
 # Run DAO PostgreSQL integration tests
 node --test tests/daos.integration.test.js
+
+# Run DTO & validation middleware unit tests
+node --test tests/dtos.unit.test.js
+
+# Run all backend tests
+node --test
 ```

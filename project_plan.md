@@ -6,10 +6,10 @@
 
 ### Mandatory Core Pillars (Primary Scope)
 1. **Identity, Authentication & Account Semantics**:
-   - Full account lifecycle including **Site Registration**, **Email Confirmation** (verification link sent via email), **Login** (JWT Access & Refresh tokens), **Authenticated Password Change**, and **Forgot / Reset Password** (via tokenized email link).
-   - **Site-Level Authorization Only**:
-     - `USER`: Standard registered freelancers who manage gigs, unified calendars, per-gig Kanban boards, client contacts, Stripe payments, and email invoices.
-     - `ADMIN`: System administrators / developers with platform oversight, user moderation, and system diagnostic permissions.
+   - Full account lifecycle including **Site Registration**, **Email Confirmation** (verification link sent via email), **Phone Verification** (`VERIFY_PHONE`), **Login** (JWT Access & Refresh tokens), **Authenticated Password Change**, and **Forgot / Reset Password** (via tokenized email link).
+   - **Site-Level Authorization & User Preferences**:
+     - `USER` (`SiteRole`): Standard registered accounts—freelancers, service buyers, or both (`UserPreference`: `SELL_SERVICES`, `BUY_SERVICES`, `BOTH`)—who manage gigs, unified calendars, per-gig Kanban boards, client contacts, Stripe payments, and email invoices.
+     - `ADMIN` (`SiteRole`): System administrators / developers with platform oversight, user moderation, and system diagnostic permissions.
 2. **Unified Deadline Calendar + Per-Gig Kanban Boards**:
    - **Unified Deadline Calendar**: A single master calendar that displays **all** accepted gigs and deadlines across the freelancer's entire workload. Accepting a gig automatically triggers conflict detection and populates the deadline block onto the unified calendar.
    - **Dedicated Per-Gig Kanban Board (`1 Gig : 1 Kanban Board`)**: While the calendar is unified, **each accepted gig automatically receives its own separate Kanban board** (`TODO`, `IN_PROGRESS`, `REVIEW`, `DONE`) to aid the freelancer in dividing and tracking tasks specific to that gig.
@@ -33,12 +33,12 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **VIEW (`V`)** | **Frontend SPA** | **Angular** (Standalone Architecture) | TypeScript | Enterprise-grade SPA framework with strict TypeScript DTO contracts, Angular Signals, and RxJS for reactive state across calendar, Kanban, contacts, and payment views. |
 | **VIEW (`V`)** | **Calendar & Kanban UI** | **FullCalendar / `angular-calendar`** + **Angular CDK Drag-and-Drop (`@angular/cdk/drag-drop`)** | TypeScript / SCSS | Powers the **Unified Deadline Calendar** (Month/Week/Day views) and interactive drag-and-drop **Per-Gig Kanban Boards**. |
-| **CONTROLLER (`C`)** | **Backend API & Routing** | **Node.js + Express.js** | JavaScript (ES6+ Modules) | Handles RESTful HTTP requests and Stripe Webhook callbacks, enforces site-level role guards (`USER` vs `ADMIN`), validates Inbound DTOs, and serializes Outbound DTOs. |
-| **MODEL (`M`)** | **Domain Services & DAOs** | **Express Services + DAO Layer + Prisma Client** | JavaScript + Prisma DSL | Encapsulates business rules (conflict detection, per-gig Kanban provisioning, Stripe payment handling, invoice generation) and isolates all SQL queries inside `DAOs`. |
+| **CONTROLLER (`C`)** | **Backend API & Routing** | **Node.js + Express.js (v5)** | JavaScript (CommonJS) | Handles RESTful HTTP requests and Stripe Webhook callbacks, enforces site-level role guards (`USER` vs `ADMIN`), validates Inbound DTOs, and serializes Outbound DTOs. |
+| **MODEL (`M`)** | **Domain Services & DAOs** | **Express Services + DAO Layer + Prisma 7 (`@prisma/adapter-pg` + `pg`)** | JavaScript + Prisma DSL | Encapsulates business rules (conflict detection, per-gig Kanban provisioning, Stripe payment handling, invoice generation) and isolates all SQL queries inside `DAOs`. |
 | **MODEL (`M`)** | **Relational Database** | **PostgreSQL + Prisma Migrate** | SQL + `JSONB` | ACID-compliant relational database ensuring atomic transactions across gigs, calendar events, Kanban boards, Stripe/banking transactions, and invoices. |
 | **PAYMENT GATEWAY** | **Payment Processor** | **Stripe (`stripe` Node.js SDK + `@stripe/stripe-js` + Stripe Webhooks)** | JavaScript / TypeScript | Handles secure payment processing (PaymentIntents / Checkout Sessions), webhook event verification (`STRIPE_WEBHOOK_SECRET`), and banking/card transaction metadata. |
 | **INFRA / EMAIL** | **Transactional Email Engine** | **Nodemailer (SMTP / SendGrid / Mailtrap)** | JavaScript + HTML Templates | Dispatches **Automated Client Email Invoices/Receipts**, **Account Email Confirmation links**, **Forgot Password Reset links**, and **Client Contact messages**. |
-| **SECURITY** | **Auth & DTO Validation** | **JWT**, **bcrypt**, **crypto**, **Zod / Joi**, **Helmet**, **CORS** | JavaScript | Secures password hashing, email verification/reset tokens, Stripe webhook signature validation, HTTP headers, and strict DTO payload whitelisting. |
+| **SECURITY** | **Auth & DTO Validation** | **JWT**, **bcrypt**, **crypto**, **Zod (v4)**, **Helmet**, **CORS** | JavaScript | Secures password hashing, email verification/reset tokens, Stripe webhook signature validation, HTTP headers, and strict DTO payload whitelisting. |
 
 ---
 
@@ -116,10 +116,10 @@ The visual diagram below illustrates the complete **MVC** architecture across `F
 |  +--------------------------------------------------------+  +-----------------------+  |
 |  | 2. MODEL DATA ACCESS OBJECTS (`src/daos/`)                                        |  |
 |  |    [ UserDAO ] [ AuthTokenDAO ] [ GigDAO ] [ CalendarEventDAO ] [ KanbanDAO ]     |  |
-|  |    [ ClientContactDAO ] [ ContactMessageDAO ] [ TransactionDAO ] [ InvoiceDAO ]   |  |
+|  |    [ClientContactDAO] [ContactMessageDAO] [TransactionDAO] [EmailInvoiceDAO]      |  |
 |  |                                        |                                          |  |
 |  |                                        v                                          |  |
-|  |                   [ Prisma Client Singleton & $transaction ]                      |  |
+|  |                [ BaseDAO + Prisma 7 Singleton & runInTransaction ]                |  |
 |  +----------------------------------------|------------------------------------------+  |
 |                                           |                                             |
 |                                           v (TCP / Pooled SQL Connection)               |
@@ -161,7 +161,7 @@ Because **ShiftSynth** handles authentication tokens, client contact details, an
 
 ### 3.3 Core Workflow 1: Gig Acceptance $\rightarrow$ Unified Deadline Calendar + Per-Gig Kanban Provisioning
 
-When a freelancer accepts a gig in the **View**, the **Model** executes an atomic database transaction (`prisma.$transaction`) that verifies schedule availability, adds the gig's deadline block to the **Unified Calendar**, and automatically provisions a **dedicated Kanban Board** exclusively for that gig:
+When a freelancer accepts a gig in the **View**, the **Model** executes an atomic database transaction (`runInTransaction` / `prisma.$transaction`) that verifies schedule availability, adds the gig's deadline block to the **Unified Calendar**, and automatically provisions a **dedicated Kanban Board** exclusively for that gig:
 
 ```text
    [ VIEW: Freelancer clicks "Accept Gig" ]
@@ -219,7 +219,7 @@ When a gig payment is initiated and processed via **Stripe**, the **Model** veri
                                    |
                                    v
    +-----------------------------------------------------------------------+
-   | MODEL (TransactionDAO + InvoiceDAO Atomic Database Transaction):      |
+   | MODEL (TransactionDAO + EmailInvoiceDAO Atomic Database Transaction): |
    | 1. Persist verified payment in `transactions` table:                  |
    |    - `transaction_type`: 'PAYMENT' (or Planned Feature: 'REFUND')     |
    |    - `stripe_payment_id` (PaymentIntent / Charge ID)                  |
@@ -381,15 +381,19 @@ ShiftSynth/
 │
 ├── Backend/                                 # [C] CONTROLLER & [M] MODEL (Node.js + Express.js)
 │   ├── package.json
+│   ├── prisma.config.js                     # Prisma 7 JavaScript configuration
 │   ├── .env.example                         # DB_URL, JWT_SECRET, STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, SMTP_*
 │   ├── prisma/
 │   │   ├── schema.prisma                    # PostgreSQL relational schema (10 core tables)
 │   │   ├── migrations/                      # Versioned SQL migrations via Prisma Migrate
 │   │   └── seed.js                          # Initial ADMIN user & sample data
+│   ├── tests/                               # Node built-in test runner (`node --test`)
+│   │   ├── daos.integration.test.js         # Live PostgreSQL DAO integration suite
+│   │   └── dtos.unit.test.js                # Zod DTO & validation middleware unit suite
 │   └── src/
 │       ├── server.js                        # Express application bootstrap
 │       ├── config/
-│       │   ├── db.config.js                 # PrismaClient singleton instance
+│       │   ├── db.config.js                 # Prisma 7 singleton (@prisma/adapter-pg + pg.Pool)
 │       │   ├── env.config.js                # Environment variable validation
 │       │   ├── stripe.config.js             # Stripe SDK initialization (`new Stripe(STRIPE_SECRET_KEY)`)
 │       │   └── mail.config.js               # Nodemailer SMTP transport configuration
@@ -403,11 +407,12 @@ ShiftSynth/
 │       ├── middlewares/
 │       │   ├── auth.middleware.js           # JWT verification & verified-email check
 │       │   ├── role.middleware.js           # Site-level guard: requireRole('ADMIN' | 'USER')
-│       │   ├── validate-dto.middleware.js   # Inbound DTO validator middleware
+│       │   ├── validate-dto.middleware.js   # Zod Inbound DTO validator middleware (Express 5 safe)
 │       │   └── error.middleware.js          # Centralized error-to-DTO formatter
 │       ├── dtos/                            # Security Boundary: Inbound & Outbound DTOs
+│       │   ├── index.js                     # Barrel export for Request & Response DTOs
 │       │   ├── request/
-│       │   │   ├── auth.request.dto.js      # Register, Login, VerifyEmail, ForgotPwd, ResetPwd, ChangePwd
+│       │   │   ├── auth.request.dto.js      # Register, Login, VerifyEmail/Phone, Forgot/Reset/ChangePwd, RefreshToken
 │       │   │   ├── gig.request.dto.js       # Create, Update, Accept Gig DTOs
 │       │   │   ├── calendar.request.dto.js  # Personal block & date-range query DTOs
 │       │   │   ├── kanban.request.dto.js    # Create Task, Move Task Column/Order DTOs
@@ -422,11 +427,13 @@ ShiftSynth/
 │       │       ├── payment.response.dto.js
 │       │       └── invoice.response.dto.js
 │       ├── daos/                            # [M] Data Access Objects (Only layer querying Prisma)
+│       │   ├── index.js                     # Instantiated DAO singletons & runInTransaction
+│       │   ├── base.dao.js                  # Shared PK CRUD, tx propagation & FK relation connectors
 │       │   ├── user.dao.js
 │       │   ├── auth-token.dao.js
 │       │   ├── gig.dao.js
 │       │   ├── calendar-event.dao.js
-│       │   ├── kanban.dao.js
+│       │   ├── kanban.dao.js                # Unified DAO for kanban_boards & kanban_tasks
 │       │   ├── client-contact.dao.js
 │       │   ├── contact-message.dao.js
 │       │   ├── transaction.dao.js
@@ -509,10 +516,10 @@ ShiftSynth/
 
 ### Phase 2: Identity & Full Authentication Semantics (Mandatory)
 1. **Model & Controller Auth Pipeline**:
-   - Implement `UserDAO` and `AuthTokenDAO`.
+   - Implement `UserDAO`, `AuthTokenDAO`, Zod Auth Request/Response DTOs (`auth.request.dto.js`, `user.response.dto.js`), and `validate-dto.middleware.js`.
    - Build **Registration** (`POST /api/v1/auth/register`) $\rightarrow$ hashes password, creates unverified user, generates `VERIFY_EMAIL` token, and dispatches **Email Confirmation** link.
-   - Build **Email Confirmation** (`POST /api/v1/auth/verify-email`) $\rightarrow$ validates token and marks `is_email_verified = true`.
-   - Build **Login** (`POST /api/v1/auth/login`) $\rightarrow$ issues JWT Access & Refresh tokens and enforces site-level roles (`USER` vs `ADMIN`).
+   - Build **Email & Phone Verification** (`POST /api/v1/auth/verify-email` & `POST /api/v1/auth/verify-phone`) $\rightarrow$ validates token and marks `is_email_verified = true` / `is_phone_verified = true`.
+   - Build **Login & Token Refresh** (`POST /api/v1/auth/login` & `POST /api/v1/auth/refresh-token`) $\rightarrow$ issues/rotates JWT Access & Refresh tokens and enforces site-level roles (`USER` vs `ADMIN`).
    - Build **Password Change** (`PATCH /api/v1/auth/change-password` for logged-in users) and **Forgot / Reset Password** (`POST /api/v1/auth/forgot-password` & `POST /api/v1/auth/reset-password` via emailed reset token).
 2. **View Auth Pages**:
    - Build Register, Check-Your-Email / Verify Email callback page, Login, Forgot Password, Reset Password, and Account Security (Change Password) views.
@@ -528,7 +535,7 @@ ShiftSynth/
 ### Phase 4: Gigs, Unified Deadline Calendar & Per-Gig Kanban Boards (Mandatory #2)
 1. **Model & Controller — Gigs, Unified Calendar & Per-Gig Kanban**:
    - Build `GigDAO`, `CalendarEventDAO`, and `KanbanDAO`.
-   - Implement `GigService.acceptGig` inside an atomic `prisma.$transaction`:
+   - Implement `GigService.acceptGig` inside an atomic `runInTransaction` (`prisma.$transaction`) block propagating `tx` across `GigDAO`, `CalendarEventDAO`, and `KanbanDAO`:
      1. Run **Conflict Detection** on `calendar_events` to ensure the freelancer has no overlapping gig during `[start_time, deadline_end_time]`.
      2. Mark the gig as `ACCEPTED`.
      3. Insert the gig's schedule/deadline block into `calendar_events` so it appears on the **Unified Deadline Calendar**.
